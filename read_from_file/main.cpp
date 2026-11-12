@@ -14,6 +14,8 @@ struct Jacobian
     double J[2][2];
     double J1[2][2];
     double detJ;
+    double dN_dx[4] = {};
+    double dN_dy[4] = {};
 };
 
 struct Node
@@ -23,7 +25,8 @@ struct Node
 
 struct Element
 {
-    int ID[4];
+    int ID[4] = {};
+    double H[4][4] = {};
     vector<Jacobian> J;
 };
 
@@ -177,20 +180,19 @@ void readFromFile(GlobalData* globalData, Grid* grid, string filePath)
                 element.ID[1] = stoi(ids[1]);
                 element.ID[2] = stoi(ids[2]);
                 element.ID[3] = stoi(ids[3]);
-				element.J.resize(globalData->npc);
+                element.J.resize(globalData->npc);
 
                 grid->elements[stoi(word) - 1] = element;
             }
         }
     }
 
-
     file.close();
 }
 
 void fillElemUniv(ElemUniv* elemUniv)
 {
-    const double ksi[2] = { -(1.0 / sqrt(3.0)), (1.0 / sqrt(3.0))};
+    const double ksi[2] = { -(1.0 / sqrt(3.0)), (1.0 / sqrt(3.0)) };
 
     int pc = 0;
     for (int i = 0; i < 2; i++)
@@ -215,7 +217,7 @@ void fillElemUniv(ElemUniv* elemUniv)
     }
 }
 
-void jacobianSolve(Grid* grid, ElemUniv elemUniv)
+void jacobianAndHSolve(Grid* grid, ElemUniv elemUniv, GlobalData globalData)
 {
     for (Element& element : grid->elements)
     {
@@ -238,16 +240,50 @@ void jacobianSolve(Grid* grid, ElemUniv elemUniv)
             j.J[1][1] = elemUniv.dN_dEta[pc][0] * grid->nodes[element.ID[0] - 1].y
                 + elemUniv.dN_dEta[pc][1] * grid->nodes[element.ID[1] - 1].y
                 + elemUniv.dN_dEta[pc][2] * grid->nodes[element.ID[2] - 1].y
-                + elemUniv.dN_dEta[pc][3] * grid->nodes[element.ID[3] - 1].y; 
+                + elemUniv.dN_dEta[pc][3] * grid->nodes[element.ID[3] - 1].y;
 
             // determinant of jacobian detJ
             j.detJ = j.J[0][0] * j.J[1][1] - j.J[0][1] * j.J[1][0];
 
-			// inverse of jacobian J1
+            // inverse of jacobian J1
             j.J1[0][0] = j.J[1][1] / j.detJ;
             j.J1[0][1] = -j.J[0][1] / j.detJ;
             j.J1[1][0] = -j.J[1][0] / j.detJ;
             j.J1[1][1] = j.J[0][0] / j.detJ;
+
+            // dN_dx
+            for (int i = 0; i < 4; i++){
+                j.dN_dx[i] = j.J1[0][0] * elemUniv.dN_dKsi[pc][i] + j.J1[0][1] * elemUniv.dN_dEta[pc][i];
+            }
+
+            // dN_dy
+            for (int i = 0; i < 4; i++){
+                j.dN_dy[i] = j.J1[1][0] * elemUniv.dN_dKsi[pc][i] + j.J1[1][1] * elemUniv.dN_dEta[pc][i];
+            }
+
+            double H_pc[4][4];
+            double H_pc_x[4][4];
+            double H_pc_y[4][4];
+
+            // H_pc_x   H_pc_y
+            for (int i = 0; i < 4; i++)
+            {
+                for (int k = 0; k < 4; k++)
+                {
+                    H_pc_x[i][k] = j.dN_dx[i] * j.dN_dx[k];
+                    H_pc_y[i][k] = j.dN_dy[i] * j.dN_dy[k];
+                }
+            }
+
+            // H
+            for (int i = 0; i < 4; i++)
+            {
+                for (int k = 0; k < 4; k++)
+                {
+                    H_pc[i][k] = globalData.Conductivity * (H_pc_x[i][k] + H_pc_y[i][k]) * j.detJ;
+                    element.H[i][k] += H_pc[i][k];
+                }
+            }
 
             pc++;
         }
@@ -256,15 +292,15 @@ void jacobianSolve(Grid* grid, ElemUniv elemUniv)
 
 int main()
 {
-	GlobalData globalData;
+    GlobalData globalData;
     Grid grid;
 
-    readFromFile(&globalData, &grid, "Test2_4_4_MixGrid.txt");
+    readFromFile(&globalData, &grid, "Test1_4_4.txt");
 
     ElemUniv elemUniv(globalData.npc);
     fillElemUniv(&elemUniv);
 
-    jacobianSolve(&grid, elemUniv);
+    jacobianAndHSolve(&grid, elemUniv, globalData);
 
     //cout << "SimulationTime: " << globalData.SimulationTime << endl;
     //cout << "SimulationStepTime: " << globalData.SimulationStepTime << endl;
@@ -334,6 +370,7 @@ int main()
     }
     cout << endl << "Temperature results" << endl;
     int elementNr = 1;
+
     for (Element& element : grid.elements)
     {
         cout << "Obliczenia macierzy Jakobiego dla elementu nr " << elementNr << endl;
@@ -344,9 +381,34 @@ int main()
             cout << jac.J[0][0] << " " << jac.J[0][1] << endl;
             cout << jac.J[1][0] << " " << jac.J[1][1] << endl;
             cout << "DetJ = " << jac.detJ << " dla " << pointNr << " punktu calkowania" << endl;
+
+            cout << endl << "wartosc dN/dx rowna sie" << endl;
+            for (int i = 0; i < 4; i++)
+            {
+                cout << jac.dN_dx[i] << " ";
+            }
+            cout << endl;
+
+            cout << "wartosc dN/dy rowna sie" << endl;
+            for (int i = 0; i < 4; i++)
+            {
+                cout << jac.dN_dy[i] << " ";
+            }
             cout << endl;
             pointNr++;
         }
+
+        cout << endl << "Macierz H dla elementu " << elementNr << endl;;
+        for (int i = 0; i < 4; i++)
+        {
+            for (int j = 0; j < 4; j++)
+            {
+                cout << element.H[i][j] << " ";
+            }
+            cout << endl;
+        }
+        cout << endl << endl;
+
         elementNr++;
     }
 
