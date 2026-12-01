@@ -8,7 +8,6 @@
 
 using namespace std;
 
-
 struct Jacobian
 {
     double J[2][2];
@@ -21,6 +20,7 @@ struct Jacobian
 struct Node
 {
     double x, y;
+    bool BC = false;
 };
 
 struct Element
@@ -28,6 +28,7 @@ struct Element
     int ID[4] = {};
     double H[4][4] = {};
     vector<Jacobian> J;
+    double Hbc[4][4] = {};
 };
 
 struct Grid
@@ -59,6 +60,23 @@ struct ElemUniv
     vector<double*> dN_dKsi;
     vector<double*> dN_dEta;
 
+    struct Surface
+    {
+        int npc;
+        vector<double*> N;
+
+        Surface(int npc) : npc(npc)
+        {
+            N.resize(npc);
+
+            for (int i = 0; i < npc; i++) {
+                N[i] = new double[4];
+            }
+        }
+    };
+
+    vector<Surface> surfaces;
+
     ElemUniv(int npc) : npc(npc)
     {
         dN_dKsi.resize(npc);
@@ -68,7 +86,31 @@ struct ElemUniv
             dN_dKsi[i] = new double[4];
             dN_dEta[i] = new double[4];
         }
+
+        for (int i = 0; i < 4; ++i) {
+            surfaces.emplace_back(npc);
+        }
     }
+};
+
+struct SOE
+{
+    vector<double*> HG = {};
+    vector<double> PG;
+    vector<double> TG;
+
+    SOE(GlobalData gd) {
+        HG.resize(gd.nN);
+        PG.resize(gd.nN);
+        TG.resize(gd.nN);
+
+        for (int i = 0; i < gd.nN; i++) {
+            HG[i] = new double[gd.nN];
+            for (int j = 0; j < gd.nN; j++) {
+                HG[i][j] = 0;
+            }
+        }
+    };
 };
 
 void readFromFile(GlobalData* globalData, Grid* grid, string filePath)
@@ -185,6 +227,17 @@ void readFromFile(GlobalData* globalData, Grid* grid, string filePath)
                 grid->elements[stoi(word) - 1] = element;
             }
         }
+        else if (word == "*BC")
+        {
+            for (int i = 0; i < 12; i++)
+            {
+                string id;
+                file >> id;
+
+                grid->nodes[stoi(id) - 1].BC = true;
+                //cout << "id " << stoi(id) << endl;
+            }
+        }
     }
 
     file.close();
@@ -252,12 +305,12 @@ void jacobianAndHSolve(Grid* grid, ElemUniv elemUniv, GlobalData globalData)
             j.J1[1][1] = j.J[0][0] / j.detJ;
 
             // dN_dx
-            for (int i = 0; i < 4; i++){
+            for (int i = 0; i < 4; i++) {
                 j.dN_dx[i] = j.J1[0][0] * elemUniv.dN_dKsi[pc][i] + j.J1[0][1] * elemUniv.dN_dEta[pc][i];
             }
 
             // dN_dy
-            for (int i = 0; i < 4; i++){
+            for (int i = 0; i < 4; i++) {
                 j.dN_dy[i] = j.J1[1][0] * elemUniv.dN_dKsi[pc][i] + j.J1[1][1] * elemUniv.dN_dEta[pc][i];
             }
 
@@ -289,6 +342,32 @@ void jacobianAndHSolve(Grid* grid, ElemUniv elemUniv, GlobalData globalData)
         }
     }
 }
+
+void solveHG(SOE* soe, Grid grid, GlobalData globalData) {
+    for (Element e : grid.elements) {
+        for (int i = 0; i < 4; i++) {
+            for (int j = 0; j < 4; j++) {
+                soe->HG[e.ID[i] - 1][e.ID[j] - 1] += e.H[i][j];
+            }
+        }
+    }
+
+    cout << endl << "Macierz HG" << endl;
+    for (int i = 0; i < globalData.nN; i++)
+    {
+        for (int j = 0; j < globalData.nN; j++)
+        {
+            cout << std::fixed << std::setprecision(2) << soe->HG[i][j] << "  ";
+        }
+        cout << endl;
+    }
+    cout << endl << endl;
+}
+
+void solveHbc() {
+
+}
+
 
 int main()
 {
@@ -411,6 +490,12 @@ int main()
 
         elementNr++;
     }
+
+    // obliczanie HG
+    SOE soe(globalData);
+
+    solveHG(&soe, grid, globalData);
+
 
     return 0;
 }
