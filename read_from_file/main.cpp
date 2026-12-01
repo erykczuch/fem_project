@@ -88,7 +88,7 @@ struct ElemUniv
         }
 
         for (int i = 0; i < 4; ++i) {
-            surfaces.emplace_back(npc);
+            surfaces.emplace_back(sqrt(npc));
         }
     }
 };
@@ -245,7 +245,7 @@ void readFromFile(GlobalData* globalData, Grid* grid, string filePath)
 
 void fillElemUniv(ElemUniv* elemUniv)
 {
-    const double ksi[2] = { -(1.0 / sqrt(3.0)), (1.0 / sqrt(3.0)) };
+    double ksi[2] = { -(1.0 / sqrt(3.0)), (1.0 / sqrt(3.0)) };
 
     int pc = 0;
     for (int i = 0; i < 2; i++)
@@ -266,6 +266,32 @@ void fillElemUniv(ElemUniv* elemUniv)
             elemUniv->dN_dEta[pc][3] = 0.25 * (1.0 - xi);
 
             pc++;
+        }
+    }
+
+    double ksi_N[4][2] = {
+    { -(1.0 / sqrt(3.0)),  (1.0 / sqrt(3.0)) },
+    {  1,  1 },
+    {  (1.0 / sqrt(3.0)), -(1.0 / sqrt(3.0)) },
+    { -1, -1 }
+    };
+
+    double eta_N[4][2] = {
+        { -1, -1 },
+        { -(1.0 / sqrt(3.0)),  (1.0 / sqrt(3.0)) },
+        {  1,  1 },
+        {  (1.0 / sqrt(3.0)), -(1.0 / sqrt(3.0)) }
+    };
+
+    for (int j = 0; j < sqrt(elemUniv->npc); j++) {
+        for (int i = 0; i < 4; i++) {
+			double xi = ksi_N[i][j];
+			double et = eta_N[i][j];
+
+			elemUniv->surfaces[i].N[j][0] = 0.25 * (1.0 - xi) * (1.0 - et);
+			elemUniv->surfaces[i].N[j][1] = 0.25 * (1.0 + xi) * (1.0 - et);
+			elemUniv->surfaces[i].N[j][2] = 0.25 * (1.0 + xi) * (1.0 + et);
+			elemUniv->surfaces[i].N[j][3] = 0.25 * (1.0 - xi) * (1.0 + et); 
         }
     }
 }
@@ -347,7 +373,7 @@ void solveHG(SOE* soe, Grid grid, GlobalData globalData) {
     for (Element e : grid.elements) {
         for (int i = 0; i < 4; i++) {
             for (int j = 0; j < 4; j++) {
-                soe->HG[e.ID[i] - 1][e.ID[j] - 1] += e.H[i][j];
+                soe->HG[e.ID[i] - 1][e.ID[j] - 1] += e.H[i][j] + e.Hbc[i][j];
             }
         }
     }
@@ -357,15 +383,53 @@ void solveHG(SOE* soe, Grid grid, GlobalData globalData) {
     {
         for (int j = 0; j < globalData.nN; j++)
         {
-            cout << std::fixed << std::setprecision(2) << soe->HG[i][j] << "  ";
+            cout << fixed << setprecision(2) << soe->HG[i][j] << "  ";
         }
         cout << endl;
     }
     cout << endl << endl;
 }
 
-void solveHbc() {
+void solveHbc(ElemUniv eU, Grid* grid, GlobalData globalData) {
+    const int edgeNodes[4][2] = {
+        {0, 1},
+        {1, 2},
+        {2, 3},
+        {3, 0}
+    };
 
+    for (Element& e : grid->elements) {
+        for (int k = 0; k < 4; k++) {
+            Node& n1 = grid->nodes[e.ID[edgeNodes[k][0]] - 1];
+            Node& n2 = grid->nodes[e.ID[edgeNodes[k][1]] - 1];
+            if (n1.BC && n2.BC) {
+                double dx = n2.x - n1.x;
+                double dy = n2.y - n1.y;
+                double detJ_pow = sqrt(dx * dx + dy * dy) / 2.0;
+                for (int p = 0; p < sqrt(eU.npc); p++) {
+                    for (int i = 0; i < 4; i++) {
+                        for (int j = 0; j < 4; j++) {
+                            e.Hbc[i][j] += globalData.Alfa * eU.surfaces[k].N[p][i] * eU.surfaces[k].N[p][j] * detJ_pow;
+                        }
+                    }
+                }
+            }
+        }
+
+    }
+
+    int en = 1;
+    for (Element& e : grid->elements) {
+        cout << "Macierz Hbc elementu " << en << endl;
+        for (int i = 0; i < 4; i++) {
+            for (int j = 0; j < 4; j++) {
+                cout << setw(8) << fixed << setprecision(2) << e.Hbc[i][j];
+            }
+            cout << endl;
+        }
+        cout << endl;
+        en++;
+    }
 }
 
 
@@ -374,7 +438,7 @@ int main()
     GlobalData globalData;
     Grid grid;
 
-    readFromFile(&globalData, &grid, "Test1_4_4.txt");
+    readFromFile(&globalData, &grid, "Test2_4_4_MixGrid.txt");
 
     ElemUniv elemUniv(globalData.npc);
     fillElemUniv(&elemUniv);
@@ -491,10 +555,15 @@ int main()
         elementNr++;
     }
 
+    // obliczanie warunkow brzegowych
+    solveHbc(elemUniv, &grid, globalData);
+
     // obliczanie HG
     SOE soe(globalData);
 
     solveHG(&soe, grid, globalData);
+
+
 
 
     return 0;
