@@ -29,6 +29,7 @@ struct Element
     double H[4][4] = {};
     vector<Jacobian> J;
     double Hbc[4][4] = {};
+    double P[4] = {};
 };
 
 struct Grid
@@ -96,8 +97,8 @@ struct ElemUniv
 struct SOE
 {
     vector<double*> HG = {};
-    vector<double> PG;
-    vector<double> TG;
+    vector<double> PG = {};
+    vector<double> TG = {};
 
     SOE(GlobalData gd) {
         HG.resize(gd.nN);
@@ -106,6 +107,7 @@ struct SOE
 
         for (int i = 0; i < gd.nN; i++) {
             HG[i] = new double[gd.nN];
+            PG[i] = 0;
             for (int j = 0; j < gd.nN; j++) {
                 HG[i][j] = 0;
             }
@@ -418,7 +420,7 @@ void solveHbc(ElemUniv eU, Grid* grid, GlobalData globalData) {
 
     }
 
-    int en = 1;
+    /*int en = 1;
     for (Element& e : grid->elements) {
         cout << "Macierz Hbc elementu " << en << endl;
         for (int i = 0; i < 4; i++) {
@@ -429,9 +431,102 @@ void solveHbc(ElemUniv eU, Grid* grid, GlobalData globalData) {
         }
         cout << endl;
         en++;
-    }
+    }*/
 }
 
+void solveP(ElemUniv eU, Grid* grid, GlobalData globalData) {
+    const int edgeNodes[4][2] = {
+        {0, 1},
+        {1, 2},
+        {2, 3},
+        {3, 0}
+    };
+
+    for (Element& e : grid->elements) {
+        for (int k = 0; k < 4; k++) {
+            Node& n1 = grid->nodes[e.ID[edgeNodes[k][0]] - 1];
+            Node& n2 = grid->nodes[e.ID[edgeNodes[k][1]] - 1];
+            if (n1.BC && n2.BC) {
+                double dx = n2.x - n1.x;
+                double dy = n2.y - n1.y;
+                double detJ_pow = sqrt(dx * dx + dy * dy) / 2.0;
+                for (int i = 0; i < 4; i++) {
+                    for (int p = 0; p < sqrt(eU.npc); p++) {
+                        e.P[i] += globalData.Tot * globalData.Alfa * eU.surfaces[k].N[p][i] * detJ_pow;
+                    }
+                }
+            }
+        }
+    }
+
+    /*int en = 1;
+    for (Element& e : grid->elements) {
+        cout << "Macierz P elementu " << en << endl;
+        for (int i = 0; i < 4; i++) {
+            cout << setw(8) << fixed << setprecision(2) << e.P[i] << endl;
+        }
+        cout << endl;
+        en++;
+    }*/
+}
+
+void solvePG(SOE* soe, Grid grid, GlobalData globalData) {
+    for (Element e : grid.elements) {
+        for (int i = 0; i < 4; i++) {
+            soe->PG[e.ID[i] - 1] += e.P[i];
+        }
+    }
+
+    cout << endl << "Wektor PG" << endl;
+    for (int i = 0; i < globalData.nN; i++)
+    {
+            cout << fixed << setprecision(2) << soe->PG[i]<< "  ";
+    }
+    cout << endl << endl;
+}
+
+void solveTG(SOE& soe, int nN)
+{
+    vector<vector<double>> A(nN, vector<double>(nN));
+    vector<double> b(nN);
+
+    for (int i = 0; i < nN; i++) {
+        b[i] = soe.PG[i];
+        for (int j = 0; j < nN; j++)
+            A[i][j] = soe.HG[i][j];
+    }
+
+    for (int k = 0; k < nN; k++) {
+        int piv = k;
+        for (int i = k + 1; i < nN; i++)
+            if (fabs(A[i][k]) > fabs(A[piv][k]))
+                piv = i;
+        swap(A[k], A[piv]);
+        swap(b[k], b[piv]);
+
+        for (int i = k + 1; i < nN; i++) {
+            double f = A[i][k] / A[k][k];
+            for (int j = k; j < nN; j++)
+                A[i][j] -= f * A[k][j];
+            b[i] -= f * b[k];
+        }
+    }
+
+    for (int i = nN - 1; i >= 0; i--) {
+        double s = b[i];
+        for (int j = i + 1; j < nN; j++)
+            s -= A[i][j] * soe.TG[j];
+        soe.TG[i] = s / A[i][i];
+    }
+
+    cout << endl << "Wektor TG" << endl;
+    for (int i = 0; i < nN; i++)
+    {
+        cout << fixed << setprecision(2) << soe.TG[i] << "  ";
+    }
+    cout << endl << endl;
+
+}
 
 int main()
 {
@@ -439,6 +534,8 @@ int main()
     Grid grid;
 
     readFromFile(&globalData, &grid, "Test2_4_4_MixGrid.txt");
+    // Test1_4_4
+    // Test2_4_4_MixGrid
 
     ElemUniv elemUniv(globalData.npc);
     fillElemUniv(&elemUniv);
@@ -562,6 +659,15 @@ int main()
     SOE soe(globalData);
 
     solveHG(&soe, grid, globalData);
+
+    // obliczanie P lokalnych
+    solveP(elemUniv, &grid, globalData);
+
+    // obliczanie PG
+    solvePG(&soe, grid, globalData);
+    
+    // obliczanie TG
+    solveTG(soe, grid.nN);
 
 
 
